@@ -115,7 +115,7 @@ module axis_slave_bfm #(parameter
 
    // Write address channel
    handshake_if    #(.DATA_BITS(HS_BUS_WIDTH)) axis_conn(.clk(conn.aclk), .arstn(conn.aresetn));
-   handshake_slave #(.IFACE_NAME(BFM_NAME), .ALWAYS_READY('1), .FAIL_ON_MISMATCH(FAIL_ON_MISMATCH), .VERBOSE("FALSE")) s_axis (axis_conn);
+   handshake_slave #(.IFACE_NAME({BFM_NAME, "_", "hs"}), .ALWAYS_READY('1), .FAIL_ON_MISMATCH(FAIL_ON_MISMATCH), .VERBOSE("FALSE")) s_axis (axis_conn);
 
    assign axis_conn.valid                                     = conn.tvalid;
    assign conn.tready                                         = axis_conn.ready;
