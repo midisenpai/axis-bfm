@@ -11,7 +11,7 @@ asdf install                      # Install all tool versions specified in .tool
 python -m venv .pyenv             # Create a python virtual environment
 source ./.pyenv/bin/activate      # Activate the python virtual environment
 pip install -r requirements.txt   # Install the python requirements for this module
-fusesoc --cores-root . run --target=sim midimaster21b:bfm:axis:0.2.0  # Run the simulation
+fusesoc --cores-root . run --target=sim midisenpai:bfm:axis:0.2.0  # Run the simulation
 ```
 
 ### Simulation
