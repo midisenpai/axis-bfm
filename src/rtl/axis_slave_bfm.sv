@@ -20,6 +20,47 @@ module axis_slave_bfm #(parameter
    axis_inbox_t axis_inbox  = new();
    axis_inbox_t axis_expect = new();
 
+   // Log every beat read and expected. Clear it for long tests
+   logic verbose = 1'b1;
+
+   /**************************************************************************
+    * Backpressure
+    *
+    * While the BFM stalls, the master sees tready low and the BFM takes no
+    * beat. Off by default: without a call to the tasks below nothing changes.
+    *
+    *   set_stall(pct)   stall in pct percent of the clock cycles, at random
+    *   stall_for(n)     stall for the next n clock cycles
+    *   stall_hold(1/0)  stall until told otherwise
+    **************************************************************************/
+   int	 stall_pct  = 0;
+   int	 stall_cnt  = 0;
+   logic stall_held = 1'b0;
+   logic stall      = 1'b0;
+
+   task set_stall(input int pct);
+      stall_pct = pct;
+   endtask // set_stall
+
+   task stall_for(input int cycles);
+      stall_cnt = cycles;
+   endtask // stall_for
+
+   task stall_hold(input logic hold);
+      stall_held = hold;
+   endtask // stall_hold
+
+   // Changes on the inactive clock edge, so both sides see the same thing at
+   // the active one
+   always @(negedge conn.aclk) begin
+      if (stall_cnt > 0) begin
+	 stall     = 1'b1;
+	 stall_cnt = stall_cnt - 1;
+      end else begin
+	 stall = stall_held || ($urandom_range(99) < stall_pct);
+      end
+   end
+
    /**************************************************************************
     * Read a valid AXIS beat [BLOCKING]
     *
@@ -43,8 +84,10 @@ module axis_slave_bfm #(parameter
 	 s_axis.get_beat(temp);
 
 	 // Output that a beat was received
-	 $timeformat(-9, 2, " ns", 20);
-	 $display("%t: %s - Received Data - Data: %X, Keep: %x, Last: %x, User: %x", $time, BFM_NAME, temp.tdata, temp.tkeep, temp.tlast, temp.tuser);
+	 if (verbose) begin
+	    $timeformat(-9, 2, " ns", 20);
+	    $display("%t: %s - Received Data - Data: %X, Keep: %x, Last: %x, User: %x", $time, BFM_NAME, temp.tdata, temp.tkeep, temp.tlast, temp.tuser);
+	 end
 
 	 // Output the beat information to data lines
 	 tdata = temp.tdata;
@@ -83,8 +126,10 @@ module axis_slave_bfm #(parameter
 	 temp.tuser  = tuser;
 
 	 // Add output beat to mailbox
-	 $timeformat(-9, 2, " ns", 20);
-	 $display("%t: %s - Expecting Data - Data: %X, Keep: %x, Last: %x, User: %x", $time, BFM_NAME, temp.tdata, temp.tkeep, temp.tlast, temp.tuser);
+	 if (verbose) begin
+	    $timeformat(-9, 2, " ns", 20);
+	    $display("%t: %s - Expecting Data - Data: %X, Keep: %x, Last: %x, User: %x", $time, BFM_NAME, temp.tdata, temp.tkeep, temp.tlast, temp.tuser);
+	 end
 	 s_axis.expect_beat(temp);
 
       end
@@ -95,13 +140,17 @@ module axis_slave_bfm #(parameter
    // Interface connections
    ////////////////////////////////////////////////////////////////////////////
    ////////////////////////////////////////////////////////////////////////////
-   localparam TUSER_WIDTH = $bits(conn.tuser) > 0 ? $bits(conn.tuser) : 1;
-   localparam TDEST_WIDTH = $bits(conn.tdest) > 0 ? $bits(conn.tdest) : 1;
-   localparam TID_WIDTH   = $bits(conn.tid)   > 0 ? $bits(conn.tid)   : 1;
-   localparam TLAST_WIDTH = $bits(conn.tlast) > 0 ? $bits(conn.tlast) : 1;
-   localparam TKEEP_WIDTH = $bits(conn.tkeep) > 0 ? $bits(conn.tkeep) : 1;
-   localparam TSTRB_WIDTH = $bits(conn.tstrb) > 0 ? $bits(conn.tstrb) : 1;
-   localparam TDATA_WIDTH = $bits(conn.tdata) > 0 ? $bits(conn.tdata) : 1;
+   // Widths, from a variable of the beat type: $bits() of an interface signal
+   // is a hierarchical reference, which Verilator does not take in a parameter
+   axis_beat_t width_probe;
+
+   localparam TUSER_WIDTH = $bits(width_probe.tuser) > 0 ? $bits(width_probe.tuser) : 1;
+   localparam TDEST_WIDTH = $bits(width_probe.tdest) > 0 ? $bits(width_probe.tdest) : 1;
+   localparam TID_WIDTH   = $bits(width_probe.tid)   > 0 ? $bits(width_probe.tid)   : 1;
+   localparam TLAST_WIDTH = $bits(width_probe.tlast) > 0 ? $bits(width_probe.tlast) : 1;
+   localparam TKEEP_WIDTH = $bits(width_probe.tkeep) > 0 ? $bits(width_probe.tkeep) : 1;
+   localparam TSTRB_WIDTH = $bits(width_probe.tstrb) > 0 ? $bits(width_probe.tstrb) : 1;
+   localparam TDATA_WIDTH = $bits(width_probe.tdata) > 0 ? $bits(width_probe.tdata) : 1;
 
    localparam TUSER_BASE = 0;
    localparam TDEST_BASE = TUSER_BASE + TUSER_WIDTH;
@@ -117,8 +166,8 @@ module axis_slave_bfm #(parameter
    handshake_if    #(.DATA_BITS(HS_BUS_WIDTH)) axis_conn(.clk(conn.aclk), .arstn(conn.aresetn));
    handshake_slave #(.IFACE_NAME({BFM_NAME, "_", "hs"}), .ALWAYS_READY('1), .FAIL_ON_MISMATCH(FAIL_ON_MISMATCH), .VERBOSE("FALSE")) s_axis (axis_conn);
 
-   assign axis_conn.valid                                     = conn.tvalid;
-   assign conn.tready                                         = axis_conn.ready;
+   assign axis_conn.valid                                     = conn.tvalid & ~stall;
+   assign conn.tready                                         = axis_conn.ready & ~stall;
    assign axis_conn.data[TDATA_WIDTH+TDATA_BASE-1:TDATA_BASE] = conn.tdata;
    assign axis_conn.data[TSTRB_WIDTH+TSTRB_BASE-1:TSTRB_BASE] = conn.tstrb;
    assign axis_conn.data[TKEEP_WIDTH+TKEEP_BASE-1:TKEEP_BASE] = conn.tkeep;
