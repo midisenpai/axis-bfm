@@ -47,7 +47,16 @@ module axis_master_bfm #(parameter
       gap_cnt = cycles;
    endtask // pause_for
 
-   always @(posedge conn.aclk) offered = conn.tvalid && !conn.tready;
+   // Reset: tvalid is low from the moment aresetn falls, clock or not, until
+   // after the first clock edge that finds aresetn high. A beat that was on
+   // offer is not lost. It is offered again after the reset, and so are the
+   // beats behind it: what a reset does to a packet is up to the testbench.
+   logic running   = 1'b0;   // aresetn was high at the last clock edge
+
+   always @(posedge conn.aclk) begin
+      offered = conn.tvalid && !conn.tready;
+      running = (conn.aresetn === 1'b1);
+   end
 
    /**************************************************************************
     * Add a beat to the queue of AXIS beats to be written
@@ -90,17 +99,18 @@ module axis_master_bfm #(parameter
    // Interface connections
    ////////////////////////////////////////////////////////////////////////////
    ////////////////////////////////////////////////////////////////////////////
-   // Widths, from a variable of the beat type: $bits() of an interface signal
-   // is a hierarchical reference, which Verilator does not take in a parameter
-   axis_beat_t width_probe;
-
-   localparam TUSER_WIDTH = $bits(width_probe.tuser) > 0 ? $bits(width_probe.tuser) : 1;
-   localparam TDEST_WIDTH = $bits(width_probe.tdest) > 0 ? $bits(width_probe.tdest) : 1;
-   localparam TID_WIDTH   = $bits(width_probe.tid)   > 0 ? $bits(width_probe.tid)   : 1;
-   localparam TLAST_WIDTH = $bits(width_probe.tlast) > 0 ? $bits(width_probe.tlast) : 1;
-   localparam TKEEP_WIDTH = $bits(width_probe.tkeep) > 0 ? $bits(width_probe.tkeep) : 1;
-   localparam TSTRB_WIDTH = $bits(width_probe.tstrb) > 0 ? $bits(width_probe.tstrb) : 1;
-   localparam TDATA_WIDTH = $bits(width_probe.tdata) > 0 ? $bits(width_probe.tdata) : 1;
+   // Widths, from the parameters of the interface. Not $bits() of a variable
+   // of the beat type: xsim 2024.2 works that out with the default parameters
+   // of axis_if, and not with those of the one that is connected. Nor $bits()
+   // of an interface signal, which Verilator does not take in a parameter.
+   // (A width of 0 makes the signal [-1:0], two bits)
+   localparam TUSER_WIDTH = conn.TUSER_BITS  > 0 ? conn.TUSER_BITS  : 2;
+   localparam TDEST_WIDTH = conn.TDEST_BITS  > 0 ? conn.TDEST_BITS  : 2;
+   localparam TID_WIDTH   = conn.TID_BITS    > 0 ? conn.TID_BITS    : 2;
+   localparam TLAST_WIDTH = 1;
+   localparam TKEEP_WIDTH = conn.TDATA_BYTES > 0 ? conn.TDATA_BYTES : 2;
+   localparam TSTRB_WIDTH = conn.TDATA_BYTES > 0 ? conn.TDATA_BYTES : 2;
+   localparam TDATA_WIDTH = conn.TDATA_BYTES > 0 ? conn.TDATA_BYTES * 8 : 2;
 
    localparam TUSER_BASE = 0;
    localparam TDEST_BASE = TUSER_BASE + TUSER_WIDTH;
@@ -126,7 +136,9 @@ module axis_master_bfm #(parameter
    logic [HS_BUS_WIDTH-1:0] out_data  = '0;
 
    always @(negedge conn.aclk) begin
-      if (offered) begin
+      if (!running || conn.aresetn !== 1'b1) begin
+	 gap = 1'b1;
+      end else if (offered) begin
 	 gap = 1'b0;
       end else if (gap_cnt > 0) begin
 	 gap     = 1'b1;
@@ -139,8 +151,8 @@ module axis_master_bfm #(parameter
       out_data  = axis_conn.data;
    end
 
-   assign conn.tvalid     = out_valid;
-   assign axis_conn.ready = conn.tready & ~gap;
+   assign conn.tvalid     = out_valid & (conn.aresetn === 1'b1);
+   assign axis_conn.ready = conn.tready & ~gap & (conn.aresetn === 1'b1);
    assign conn.tdata      = out_data[TDATA_WIDTH+TDATA_BASE-1:TDATA_BASE];
    assign conn.tstrb      = out_data[TSTRB_WIDTH+TSTRB_BASE-1:TSTRB_BASE];
    assign conn.tkeep      = out_data[TKEEP_WIDTH+TKEEP_BASE-1:TKEEP_BASE];

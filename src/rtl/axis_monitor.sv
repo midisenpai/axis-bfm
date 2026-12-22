@@ -57,9 +57,8 @@ module axis_monitor #(parameter
    logic	waiting  = 1'b0;
    axis_beat_t	held;
 
-   // ($bits() of the interface signal itself would be a hierarchical
-   // reference, which Verilator does not take in a parameter)
-   localparam	KEEP_BITS = $bits(held.tkeep);
+   // (Not $bits() of the signal, nor of a variable: see axis_master_bfm)
+   localparam	KEEP_BITS = conn.TDATA_BYTES > 0 ? conn.TDATA_BYTES : 2;
 
    // aresetn was low at the last clock edge
    logic	in_reset  = 1'b0;

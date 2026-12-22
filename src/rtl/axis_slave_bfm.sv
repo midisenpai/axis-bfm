@@ -140,17 +140,18 @@ module axis_slave_bfm #(parameter
    // Interface connections
    ////////////////////////////////////////////////////////////////////////////
    ////////////////////////////////////////////////////////////////////////////
-   // Widths, from a variable of the beat type: $bits() of an interface signal
-   // is a hierarchical reference, which Verilator does not take in a parameter
-   axis_beat_t width_probe;
-
-   localparam TUSER_WIDTH = $bits(width_probe.tuser) > 0 ? $bits(width_probe.tuser) : 1;
-   localparam TDEST_WIDTH = $bits(width_probe.tdest) > 0 ? $bits(width_probe.tdest) : 1;
-   localparam TID_WIDTH   = $bits(width_probe.tid)   > 0 ? $bits(width_probe.tid)   : 1;
-   localparam TLAST_WIDTH = $bits(width_probe.tlast) > 0 ? $bits(width_probe.tlast) : 1;
-   localparam TKEEP_WIDTH = $bits(width_probe.tkeep) > 0 ? $bits(width_probe.tkeep) : 1;
-   localparam TSTRB_WIDTH = $bits(width_probe.tstrb) > 0 ? $bits(width_probe.tstrb) : 1;
-   localparam TDATA_WIDTH = $bits(width_probe.tdata) > 0 ? $bits(width_probe.tdata) : 1;
+   // Widths, from the parameters of the interface. Not $bits() of a variable
+   // of the beat type: xsim 2024.2 works that out with the default parameters
+   // of axis_if, and not with those of the one that is connected. Nor $bits()
+   // of an interface signal, which Verilator does not take in a parameter.
+   // (A width of 0 makes the signal [-1:0], two bits)
+   localparam TUSER_WIDTH = conn.TUSER_BITS  > 0 ? conn.TUSER_BITS  : 2;
+   localparam TDEST_WIDTH = conn.TDEST_BITS  > 0 ? conn.TDEST_BITS  : 2;
+   localparam TID_WIDTH   = conn.TID_BITS    > 0 ? conn.TID_BITS    : 2;
+   localparam TLAST_WIDTH = 1;
+   localparam TKEEP_WIDTH = conn.TDATA_BYTES > 0 ? conn.TDATA_BYTES : 2;
+   localparam TSTRB_WIDTH = conn.TDATA_BYTES > 0 ? conn.TDATA_BYTES : 2;
+   localparam TDATA_WIDTH = conn.TDATA_BYTES > 0 ? conn.TDATA_BYTES * 8 : 2;
 
    localparam TUSER_BASE = 0;
    localparam TDEST_BASE = TUSER_BASE + TUSER_WIDTH;

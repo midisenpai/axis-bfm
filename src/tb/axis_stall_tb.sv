@@ -7,7 +7,11 @@
 //      arrives once, in order, and the monitor finds nothing wrong
 //   2. stall_for() and stall_hold() keep tready low for as long as asked,
 //      pause_for() keeps tvalid low, and no beat moves meanwhile
-//   3. A driver that breaks the rules on purpose: the monitor reports each
+//   3. A reset with a beat on offer: tvalid falls at once, with or without a
+//      clock, and stays low in reset. No beat is lost or comes twice
+//   4. The widths of the smallest interface, where a tool that takes the
+//      default parameters of axis_if goes wrong
+//   5. A driver that breaks the rules on purpose: the monitor reports each
 //      kind of violation
 //
 // Run with +seed=<n> for another random sequence.
@@ -121,7 +125,65 @@ module axis_stall_tb;
    endtask // test_bfms
 
    //////////////////////////////////////////////////////////////////////////
-   // 3: a driver that breaks the rules
+   // 3: reset
+   //////////////////////////////////////////////////////////////////////////
+   task automatic test_reset();
+      // offset: where in the clock cycle the reset starts and ends
+      for (int offset = 1; offset < 10; offset += 2) begin
+	 for (int gap = 0; gap <= 50; gap += 50) begin
+	    m.set_gap(gap);
+	    s.stall_hold(1'b1);
+	    send_packets(3);
+	    while (link.tvalid !== 1'b1) @(negedge clk);
+	    @(posedge clk);
+	    #(offset);
+	    rstn = 1'b0;
+	    // Even a ready slave gets nothing now
+	    s.stall_hold(1'b0);
+	    #0.1;
+	    check(link.tvalid === 1'b0, "reset: tvalid does not fall with aresetn");
+	    repeat (5) begin
+	       @(negedge clk);
+	       check(link.tvalid === 1'b0, "reset: tvalid high");
+	    end
+	    @(posedge clk);
+	    #(offset);
+	    rstn = 1'b1;
+	    #0.1;
+	    check(link.tvalid === 1'b0, "reset: tvalid rose without a clock edge");
+	    drain($sformatf("after a reset, offset %0d, gap %0d %%", offset, gap));
+	 end
+      end
+      m.set_gap(0);
+   endtask // test_reset
+
+   //////////////////////////////////////////////////////////////////////////
+   // 4: one byte, one bit of everything else
+   //////////////////////////////////////////////////////////////////////////
+   axis_if #(.TDATA_BYTES(1)) tiny (.aclk(clk), .aresetn(rstn));
+
+   axis_master_bfm #(.BFM_NAME("tiny_m")) tiny_m (tiny);
+   axis_slave_bfm  #(.BFM_NAME("tiny_s")) tiny_s (tiny);
+   axis_monitor    #(.BFM_NAME("tiny_mon"), .CHECK_KEEP(1)) tiny_mon (tiny);
+
+   task automatic test_tiny();
+      logic [7:0] d;
+      logic	  strb, keep, last, id, dest, user;
+      tiny_s.set_stall(30);
+      // Every byte, with each of the other fields on its own
+      for (int i = 0; i < 256; i++)
+	tiny_m.write(.tdata(8'(i)), .tstrb(i[0]), .tkeep(1'b1), .tlast(i[1]), .tid(i[2]), .tdest(i[3]), .tuser(i[4]));
+      for (int i = 0; i < 256; i++) begin
+	 tiny_s.read(d, strb, keep, last, id, dest, user);
+	 check(d == 8'(i) && {user, dest, id, last, strb} == 5'(i) && keep, $sformatf("tiny: beat %0d arrived as %0d", i, d));
+	 tiny_mon.get_beat(d, strb, keep, last, id, dest, user);
+	 check(d == 8'(i) && {user, dest, id, last, strb} == 5'(i) && keep, $sformatf("tiny: the monitor saw beat %0d as %0d", i, d));
+      end
+      check(tiny_mon.errors == 0, "tiny: protocol violations");
+   endtask // test_tiny
+
+   //////////////////////////////////////////////////////////////////////////
+   // 5: a driver that breaks the rules
    //////////////////////////////////////////////////////////////////////////
    axis_if #(.TDATA_BYTES(2), .TUSER_BITS(4)) bad (.aclk(clk), .aresetn(rstn));
 
@@ -227,6 +289,8 @@ module axis_stall_tb;
       repeat (5) @(negedge clk);
 
       test_bfms();
+      test_reset();
+      test_tiny();
       test_monitor();
 
       $display("%0d beats in %0d packets, %0d clock cycles stalled", mon.beats, mon.packets, mon.stalls);

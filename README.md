@@ -45,6 +45,11 @@ stable signals around every active edge (under Verilator the handshake
 master's non-blocking assignments run as blocking ones, which lost a beat
 whenever the receiver was not ready at once).
 
+Since 0.3.1 the master keeps `tvalid` low in reset: from the moment `aresetn`
+falls until after the first clock edge that finds it high. Beats are not lost.
+One that was on offer when the reset came is offered again afterwards, and the
+rest of its packet follows.
+
 Slave (`axis_slave_bfm`):
 
 | Task | |
@@ -67,6 +72,9 @@ beat does not change while it waits, and that `tvalid` is low in reset. With
 every beat but the last of a packet, with `CHECK_USER` that `tuser`, `tid`
 and `tdest` are the same on every beat of a packet. It counts `beats`,
 `packets` and `stalls`, and hands out every beat taken with `get_beat()`.
+
+Verilator and xsim both work since 0.3.1. Before, xsim moved the fields of a
+beat for every `axis_if` that does not have the default widths.
 
 Self checking test (Verilator through the automata flow, SystemVerilog only):
 
